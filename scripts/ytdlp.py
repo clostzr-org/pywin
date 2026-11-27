@@ -10,7 +10,8 @@ subprocess.run(
     [sys.executable, '-m', 'pip', 'install', '--upgrade', 'yt-dlp'],
     check=True,
 )
-subprocess.run(['yt-dlp', '-U'], check=True)
+
+#subprocess.run(['yt-dlp', '-U'], check=True)
 
 
 def cbget():
