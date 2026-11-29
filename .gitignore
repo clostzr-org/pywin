@@ -42,3 +42,7 @@ htmlcov/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# My list
+*.env
+*/*.env
