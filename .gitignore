@@ -45,4 +45,6 @@ Desktop.ini
 
 # My list
 *.env
+*.env*
 */*.env
+*/*.env*
