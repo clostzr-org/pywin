@@ -10,7 +10,7 @@ CMD_FILE = SCRIPT_PATH.replace('.py', '.cmd')
 with open(CMD_FILE, 'w') as ocfw:
     lines = inspect.cleandoc(f'''
     @echo off
-    @py "{SCRIPT_PATH}" %*
+    @python "{SCRIPT_PATH}" %*
     exit
     ''')
     ocfw.write(f'{lines}\n')

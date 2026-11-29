@@ -1,3 +1,3 @@
 @echo off
-@py "E:\github\pywin\py\fd.py" %*
+@python "E:\github\pywin\scripts\fd.py" %*
 exit
