@@ -6,6 +6,7 @@ import {
   Check,
   Clapperboard,
   Copy,
+  Crop,
   Eraser,
   ExternalLink,
   FolderClosed,
@@ -29,6 +30,7 @@ import {
   type Category,
   type Tool,
 } from './data'
+import ImageCropper from './components/ImageCropper'
 import './App.css'
 
 type CategoryFilter = Category | 'All'
@@ -75,6 +77,7 @@ function App() {
   const [favorites, setFavorites] = useState<string[]>(loadFavorites)
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [selected, setSelected] = useState<Tool | null>(null)
+  const [cropOpen, setCropOpen] = useState(false)
   const [copied, setCopied] = useState<string | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const copyTimer = useRef<number | null>(null)
@@ -252,14 +255,26 @@ function App() {
           })}
         </div>
 
+        <div className="sidebar-section">
+          <p className="nav-label">BROWSER TOOLS</p>
+          <button
+            className="nav-item nav-item-tool"
+            onClick={() => setCropOpen(true)}
+          >
+            <Crop size={16} strokeWidth={1.8} />
+            <span>Image cropper</span>
+            <span className="nav-new">NEW</span>
+          </button>
+        </div>
+
         <div className="sidebar-note">
           <div className="note-top">
             <ShieldCheck size={15} />
             <span>LOCAL EXECUTION</span>
           </div>
           <p>
-            This deck is a static catalog. Nothing runs in your browser — copy a command and
-            execute it on your Windows machine.
+            Script cards are a static catalog. Copy a command and run it on Windows. The crop
+            studio runs entirely in your browser.
           </p>
         </div>
 
@@ -416,7 +431,9 @@ function App() {
               <span>CATEGORIES</span>
             </div>
             <div className="stat">
-              <strong>11</strong>
+              <strong>
+                {tools.filter((tool) => tool.language === 'Python').length.toString().padStart(2, '0')}
+              </strong>
               <span>PYTHON FILES</span>
             </div>
             <div className="stat">
@@ -431,6 +448,68 @@ function App() {
                 PINNED LOCALLY
                 <small>Your favorites stay in this browser.</small>
               </span>
+            </div>
+          </section>
+
+          <section className="studio-promo" aria-labelledby="studio-promo-title">
+            <div className="studio-promo-copy">
+              <div className="studio-promo-eyebrow">
+                <span className="eyebrow-chip">NEW</span>
+                <span>BROWSER TOOL / 01</span>
+              </div>
+              <h2 id="studio-promo-title">
+                Crop an image.
+                <br />
+                <span>Right here.</span>
+              </h2>
+              <p>
+                Open the crop studio, pick a photo, frame the part you want, and download a clean
+                PNG, JPG, or WebP. The image never leaves your browser.
+              </p>
+              <div className="studio-promo-actions">
+                <button className="button button-primary" onClick={() => setCropOpen(true)}>
+                  <Crop size={16} />
+                  Open crop studio
+                </button>
+                <span className="studio-promo-meta">
+                  <ShieldCheck size={14} />
+                  100% local
+                </span>
+              </div>
+            </div>
+
+            <div className="studio-promo-art" aria-hidden="true">
+              <div className="studio-window">
+                <div className="studio-window-bar">
+                  <span className="window-dots">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <em>crop-studio</em>
+                  <span className="studio-window-live">LOCAL</span>
+                </div>
+                <div className="studio-window-canvas">
+                  <div className="studio-photo">
+                    <div className="studio-sun" />
+                    <div className="studio-hill studio-hill-back" />
+                    <div className="studio-hill studio-hill-front" />
+                  </div>
+                  <div className="studio-frame">
+                    <i className="studio-handle tl" />
+                    <i className="studio-handle tr" />
+                    <i className="studio-handle bl" />
+                    <i className="studio-handle br" />
+                    <span className="studio-frame-size">1080 × 1080</span>
+                  </div>
+                  <div className="studio-mini-toolbar">
+                    <span className="is-active">1:1</span>
+                    <span>4:3</span>
+                    <span>16:9</span>
+                  </div>
+                </div>
+              </div>
+              <span className="studio-art-label">DRAG · ZOOM · EXPORT</span>
             </div>
           </section>
 
@@ -790,6 +869,8 @@ function App() {
           </section>
         </div>
       )}
+
+      {cropOpen && <ImageCropper onClose={() => setCropOpen(false)} />}
     </div>
   )
 }

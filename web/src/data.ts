@@ -344,6 +344,35 @@ export const tools: Tool[] = [
     requirements: ['Python 3.9+', 'Internet access', 'Tkinter'],
     tags: ['yt-dlp', 'video', 'download', 'clipboard'],
   },
+  {
+    slug: 'crop-image',
+    name: 'crop_image',
+    file: 'crop_image.py',
+    label: 'Image cropper',
+    category: 'Media',
+    language: 'Python',
+    blurb:
+      'Pick an image, drag out a crop rectangle, and save the result — all offline.',
+    description:
+      'A small Tkinter cropping tool. It opens a native file picker, shows the image scaled to fit your screen, and lets you drag a box over the area you want. Saving provides a normal save dialog for PNG, JPEG, or WebP. The same job runs in the browser crop studio, no install needed.',
+    command: 'py scripts\\crop_image.py',
+    examples: [
+      { label: 'Pick an image and crop it', command: 'py scripts\\crop_image.py' },
+      { label: 'Open a specific image', command: 'py scripts\\crop_image.py photo.jpg' },
+      {
+        label: 'Crop straight to a target file',
+        command: 'py scripts\\crop_image.py photo.jpg out.png',
+      },
+    ],
+    abilities: [
+      'Opens the native Windows file picker',
+      'Drag-to-select crop rectangle with live pixel size',
+      'Exports PNG, JPEG, or WebP',
+      'Flattens transparency when saving to JPEG',
+    ],
+    requirements: ['Python 3.9+', 'Tkinter', 'Pillow (pip install Pillow)'],
+    tags: ['image', 'crop', 'photo', 'tkinter'],
+  },
 ]
 
 export const repoUrl = 'https://github.com/clostzr-org/pywin'

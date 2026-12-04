@@ -8,12 +8,15 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
+    "server": "py ../server/run.py",
+    "start": "npm run build && py ../server/run.py",
     "deploy": "npm run build && wrangler pages deploy dist --project-name pywin-dashboard --commit-dirty=true"
   },
   "dependencies": {
     "lucide-react": "^0.556.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "react-easy-crop": "^6.2.5"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
