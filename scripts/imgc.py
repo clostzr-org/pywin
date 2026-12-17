@@ -39,7 +39,9 @@ from PIL import Image
 
 
 # Default configuration
-DEFAULT_SUFFIX = "_compressed"
+# Suffix is derived from this script's name, e.g. "-imgc" for imgc.py.
+_SCRIPT_STEM = Path(__file__).stem if "__file__" in globals() else "imgc"
+DEFAULT_SUFFIX = f"-{_SCRIPT_STEM}"
 DEFAULT_QUALITY = 85  # JPEG quality (1-95); lower = smaller file, higher = better quality
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".tif", ".tiff"}
 
@@ -271,7 +273,7 @@ def main() -> None:
     # 2. -f or --file : open file picker
     # 3. -d or --dir : open directory picker
     # 4. -c or --cmd : create .md wrapper file
-    # 7. -s or --suffix : output suffix (default: _compressed)
+    # 7. -s or --suffix : output suffix (default: -imgc)
     # 8. -q or --quality : JPEG quality (1-95, default: 85)
     # 9. -r or --resize : resize image (e.g., 800 or 800x600, keeps aspect ratio)
     # 6. Directory path
@@ -314,7 +316,7 @@ def main() -> None:
             i += 2
         elif a in ("-h", "--help"):
             # Show help and exit
-            print("""Usage:
+            print(r"""Usage:
     python scripts\imgc.py [directory] [suffix] [quality]
     python scripts\imgc.py -i              # interactive mode (prompt once)
     python scripts\imgc.py -f              # file picker
@@ -332,7 +334,7 @@ Options:
     -d, --dir          Open directory picker to select a folder
     -c, --cmd          Create a .cmd wrapper file next to this script
     -r, --resize       Resize image keeping aspect ratio (W or WxH)
-    -s, --suffix       Output suffix (default: _compressed)
+    -s, --suffix       Output suffix (default: -imgc)
     -q, --quality      JPEG quality (1-95, default: 85)
     -h, --help         Show this help message
 
