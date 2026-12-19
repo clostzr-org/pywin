@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert fonts to TTF/WOFF2 and make a browsable font gallery. Python 3.9+."""
+"""Convert fonts and font archives to TTF/WOFF2 and build a font gallery. Python 3.9+."""
 
 import argparse
 import atexit
@@ -30,6 +30,7 @@ ARCHIVE_EXTS = {
 
 _archive_root = None
 _origins = {}
+_sources = {}
 
 
 def archive_root():
@@ -277,8 +278,47 @@ def safe_name(name):
     return cleaned or 'font'
 
 
+def source_label(path):
+    path = Path(path).expanduser().resolve()
+
+    if path.is_file():
+        path = path.parent
+
+    return path.name or 'font'
+
+
+def relocate(path, target_dir, suffix, stem):
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    target = target_dir / f'{stem}{suffix}'
+
+    index = 1
+
+    while target.exists():
+        target = target_dir / f'{stem}-{index}{suffix}'
+        index += 1
+
+    try:
+        shutil.move(str(path), str(target))
+    except OSError as e:
+        print(f'  could not rename {path.name}: {e}', file=sys.stderr)
+        return path
+
+    print(f'  renamed: {path.name} -> {target}')
+
+    return target
+
+
 def convert(path, out_dir, woff2=True):
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    ttf_dir = out_dir / 'ttf'
+    ttf_dir.mkdir(exist_ok=True)
+
+    woff2_dir = out_dir / 'woff2'
+
+    if woff2:
+        woff2_dir.mkdir(exist_ok=True)
 
     made = []
     total = count(path)
@@ -292,12 +332,42 @@ def convert(path, out_dir, woff2=True):
 
         cff = 'CFF ' in font
 
+        placeholders = placeholder_groups(font)
+        codes = set(font.getBestCmap() or {})
+
+        if incomplete(codes) or placeholders:
+            font.close()
+            detail = ''
+
+            if placeholders:
+                detail = f'; placeholder {", ".join(placeholders)}'
+
+            print(
+                f'  skipping incomplete font: {path.name} ({stem}{detail})',
+                file=sys.stderr
+            )
+
+            if should_remove(codes, placeholders):
+                remove_font(path)
+
+            continue
+
         wants_ttf = suffix != '.ttf'
         wants_woff2 = woff2 and suffix != '.woff2'
 
         if not wants_ttf and not wants_woff2:
             font.close()
-            made.append(path)
+
+            if suffix in {'.ttf', '.woff2'} and path.stem != stem:
+                target_dir = ttf_dir if suffix == '.ttf' else woff2_dir
+
+                target = relocate(path, target_dir, suffix, stem)
+
+                made.append(target)
+                _sources[target] = path
+            else:
+                made.append(path)
+
             continue
 
         if (
@@ -308,29 +378,40 @@ def convert(path, out_dir, woff2=True):
         ):
             font.close()
 
-            target = out_dir / f'{stem}.ttf'
+            target = ttf_dir / f'{stem}.ttf'
 
             forge(path, target)
             made.append(target)
+            _sources[target] = path
             continue
 
         try:
             if wants_ttf:
-                target = out_dir / f'{stem}.ttf'
+                target = ttf_dir / f'{stem}.ttf'
 
                 font.flavor = None
                 font.save(str(target))
                 made.append(target)
+                _sources[target] = path
 
             if wants_woff2:
-                compressed = out_dir / f'{stem}.woff2'
+                compressed = woff2_dir / f'{stem}.woff2'
 
                 font.flavor = 'woff2'
                 font.save(str(compressed))
                 made.append(compressed)
+                _sources[compressed] = path
 
         finally:
             font.close()
+
+        if suffix in {'.ttf', '.woff2'} and path.stem != stem:
+            target_dir = ttf_dir if suffix == '.ttf' else woff2_dir
+
+            target = relocate(path, target_dir, suffix, stem)
+
+            made.append(target)
+            _sources[target] = path
 
     return made
 
@@ -347,6 +428,124 @@ def convert_all(fonts, out_dir, woff2=True):
             print(f'  failed: {e}', file=sys.stderr)
 
     return made
+
+
+DEMO_PUNCTUATION = '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~'
+
+
+def charset(path):
+    font = load(path)
+
+    try:
+        return set(font.getBestCmap() or {})
+    finally:
+        font.close()
+
+
+def coverage_notes(codes):
+    notes = []
+
+    checks = [
+        ('no digits', '0123456789'),
+        ('no punctuation/symbols', DEMO_PUNCTUATION),
+        ('no uppercase', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'),
+        ('no lowercase', 'abcdefghijklmnopqrstuvwxyz')
+    ]
+
+    for label, chars in checks:
+        if not set(map(ord, chars)) <= codes:
+            notes.append(label)
+
+    return notes
+
+
+def snippet(text, codes):
+    return ''.join(
+        c for c in text
+        if c.isspace() or ord(c) in codes
+    )
+
+
+def placeholder_groups(font):
+    from fontTools.pens.recordingPen import RecordingPen
+
+    cmap = font.getBestCmap() or {}
+    glyphset = font.getGlyphSet()
+
+    groups = {
+        'digits': '0123456789',
+        'uppercase': 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+        'lowercase': 'abcdefghijklmnopqrstuvwxyz',
+        'punctuation': DEMO_PUNCTUATION
+    }
+
+    flagged = []
+
+    for label, chars in groups.items():
+        outlines = []
+
+        for c in chars:
+            name = cmap.get(ord(c))
+
+            if name is None:
+                outlines = None
+                break
+
+            try:
+                pen = RecordingPen()
+                glyphset[name].draw(pen)
+                outlines.append(tuple(pen.value))
+            except Exception:
+                outlines = None
+                break
+
+        if outlines and len(set(outlines)) == 1:
+            flagged.append(label)
+
+    return flagged
+
+
+def incomplete(codes):
+    if not any(ord(c) in codes for c in '0123456789'):
+        return True
+
+    if not any(ord(c) in codes for c in DEMO_PUNCTUATION):
+        return True
+
+    return False
+
+
+def should_remove(codes, placeholders):
+    if incomplete(codes):
+        return True
+
+    flagged = set(placeholders)
+
+    if flagged & {'digits', 'punctuation'}:
+        return True
+
+    return {'uppercase', 'lowercase'} <= flagged
+
+
+def remove_font(path):
+    if path.suffix.lower() in {'.ttc', '.otc'}:
+        print(f'  kept font collection: {path}')
+        return
+
+    if _archive_root is not None:
+        try:
+            path.relative_to(_archive_root)
+        except ValueError:
+            pass
+        else:
+            print(f'  kept archive member: {path}')
+            return
+
+    try:
+        path.unlink()
+        print(f'  removed incomplete font: {path}')
+    except OSError as e:
+        print(f'  could not remove {path}: {e}', file=sys.stderr)
 
 
 def gallery(fonts, out_dir, text='The quick brown fox jumps over the lazy dog.'):
@@ -371,6 +570,49 @@ def gallery(fonts, out_dir, text='The quick brown fox jumps over the lazy dog.')
         family = f'font-{index}'
         data = base64.b64encode(path.read_bytes()).decode('ascii')
 
+        codes = charset(path)
+        notes = coverage_notes(codes)
+
+        font = load(path)
+
+        try:
+            notes += [
+                f'placeholder {label}'
+                for label in placeholder_groups(font)
+            ]
+        finally:
+            font.close()
+
+        note = (
+            f'<p class="note">Limited font: {", ".join(notes)}</p>'
+            if notes
+            else ''
+        )
+
+        big = snippet(text, codes)
+
+        if not big.strip():
+            big = snippet('AaBbCc 123', codes) or '(no Latin sample)'
+
+        small = snippet(
+            '0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz',
+            codes
+        )
+
+        source = _sources.get(path)
+
+        if source is None:
+            paths = (
+                f'<p class="path">{html.escape(str(origin(path)))}</p>'
+            )
+        else:
+            paths = (
+                f'<p class="path">source: '
+                f'{html.escape(str(origin(source)))}</p>'
+                f'<p class="path">output: '
+                f'{html.escape(str(path))}</p>'
+            )
+
         faces.append(
             '@font-face {'
             f" font-family: '{family}';"
@@ -382,10 +624,11 @@ def gallery(fonts, out_dir, text='The quick brown fox jumps over the lazy dog.')
         samples.append(
             '<section>'
             f'<h2>{html.escape(path.name)}</h2>'
-            f'<p class="path">{html.escape(str(origin(path)))}</p>'
-            f'<p style="font-family: \'{family}\'">{html.escape(text)}</p>'
+            f'{paths}'
+            f'{note}'
+            f'<p style="font-family: \'{family}\'">{html.escape(big)}</p>'
             f'<p class="small" style="font-family: \'{family}\'">'
-            '0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz'
+            f'{html.escape(small)}'
             '</p>'
             '</section>'
         )
@@ -403,6 +646,7 @@ def gallery(fonts, out_dir, text='The quick brown fox jumps over the lazy dog.')
         'h2 { font-size: 1rem; }'
         'p.path { font-size: .8rem; color: #666; margin: 0;'
         ' font-family: monospace; word-break: break-all; }'
+        'p.note { font-size: .9rem; color: #b45309; margin: .3rem 0 0; }'
         'p { font-size: 2rem; margin: .5rem 0; }'
         'p.small { font-size: 1.2rem; }'
         '</style>'
@@ -482,7 +726,31 @@ def pick(kind):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            'examples:\n'
+            '  fontconv -d -r            pick a directory, search it recursively\n'
+            '  fontconv -f               pick font or archive files\n'
+            '  fontconv fonts.zip -o out convert an archive into out/\n'
+            '  fontconv -d               pick a directory (non-recursive)\n'
+            '\n'
+            'archives: .zip, .tar, .tar.gz/.tgz, .tar.bz2/.tbz2, .tar.xz/.txz\n'
+            '\n'
+            'converted files are written to <output>/ttf and <output>/woff2.\n'
+            'fonts whose file name differs from their internal name are\n'
+            'renamed to the internal name and moved into the matching folder.\n'
+            '\n'
+            'incomplete fonts (missing digits/punctuation or placeholder\n'
+            'glyphs) are skipped and deleted when converting; fonts with only\n'
+            'lowercase or only uppercase letters are kept, as are archive\n'
+            'members and .ttc/.otc collections.\n'
+            '\n'
+            'with no paths the script is interactive: after picking it asks\n'
+            'whether to convert or view the selected fonts.'
+        )
+    )
 
     parser.add_argument(
         'paths',
@@ -510,8 +778,11 @@ def main(argv=None):
     parser.add_argument(
         '-o',
         '--output',
-        default='font-output',
-        help='output directory (default: %(default)s)'
+        default=None,
+        help=(
+            'output directory '
+            '(default: font-output-<source dir name>)'
+        )
     )
     parser.add_argument(
         '--no-woff2',
@@ -548,10 +819,18 @@ def main(argv=None):
         print('No fonts found.')
         return finish(1, interactive)
 
-    out_dir = Path(args.output).expanduser().resolve()
+    if args.output:
+        out_dir = Path(args.output).expanduser().resolve()
+    else:
+        out_dir = Path(
+            f'font-output-{source_label(paths[0])}'
+        ).resolve()
+
     woff2 = not args.no_woff2
 
-    if not interactive:
+    ask = interactive or sys.stdin.isatty()
+
+    if not ask:
         made = convert_all(fonts, out_dir, woff2)
 
         if made:
@@ -581,11 +860,11 @@ def main(argv=None):
             view(fonts, out_dir)
         except RuntimeError as e:
             print(e, file=sys.stderr)
-            return finish(1, interactive)
+            return finish(1, ask)
     else:
         print('Nothing to do.')
 
-    return finish(0, interactive)
+    return finish(0, ask)
 
 
 if __name__ == '__main__':
