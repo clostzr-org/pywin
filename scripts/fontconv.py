@@ -337,6 +337,29 @@ def make_monospace(font):
     if 'post' in font:
         font['post'].isFixedPitch = 1
 
+    if 'name' in font:
+        for record in font['name'].names:
+            if record.nameID not in (1, 4, 6, 16):
+                continue
+
+            try:
+                value = record.toUnicode()
+            except Exception:
+                continue
+
+            if value.endswith('-monospace'):
+                continue
+
+            value = f'{value}-monospace'
+
+            if record.nameID == 6:
+                value = value.replace(' ', '')[:63]
+
+            try:
+                record.string = value.encode(record.getEncoding())
+            except Exception:
+                pass
+
     return True
 
 
@@ -347,13 +370,29 @@ def monospace_file(path):
 
     try:
         if not make_monospace(font):
-            return False
+            return None
+
+        stem = safe_name(font_name(font, path.stem))
 
         font.save(str(path))
     finally:
         font.close()
 
-    return True
+    if stem != path.stem:
+        target = path.with_name(f'{stem}{path.suffix}')
+
+        index = 1
+
+        while target.exists():
+            target = path.with_name(
+                f'{stem}-{index}{path.suffix}'
+            )
+            index += 1
+
+        shutil.move(str(path), str(target))
+        path = target
+
+    return path
 
 
 def relocate(path, target_dir, suffix, stem):
@@ -425,7 +464,9 @@ def convert(path, out_dir, woff2=True, monospaced=False):
         wants_woff2 = woff2 and (suffix != '.woff2' or monospaced)
 
         if monospaced and (wants_ttf or wants_woff2):
-            if not make_monospace(font):
+            if make_monospace(font):
+                stem = safe_name(font_name(font, fallback))
+            else:
                 print(
                     '  monospace: TrueType outlines required, '
                     'converted as-is',
@@ -468,12 +509,17 @@ def convert(path, out_dir, woff2=True, monospaced=False):
 
             forge(path, target)
 
-            if monospaced and not monospace_file(target):
-                print(
-                    '  monospace: TrueType outlines required, '
-                    'converted as-is',
-                    file=sys.stderr
-                )
+            if monospaced:
+                renamed = monospace_file(target)
+
+                if renamed is None:
+                    print(
+                        '  monospace: TrueType outlines required, '
+                        'converted as-is',
+                        file=sys.stderr
+                    )
+                else:
+                    target = renamed
 
             made.append(target)
             _sources[target] = path
