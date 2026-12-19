@@ -2,6 +2,7 @@
 """Convert fonts to TTF/WOFF2 and make a browsable font gallery. Python 3.9+."""
 
 import argparse
+import atexit
 import base64
 import html
 import importlib
@@ -10,8 +11,10 @@ import io
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import webbrowser
+import zipfile
 
 from pathlib import Path
 
@@ -19,6 +22,56 @@ EXTS = {
     '.ttf', '.otf', '.woff', '.woff2',
     '.eot', '.ttc', '.otc'
 }
+
+ARCHIVE_EXTS = {
+    '.zip', '.tar', '.gz', '.tgz',
+    '.bz2', '.tbz2', '.xz', '.txz'
+}
+
+_archive_root = None
+_origins = {}
+
+
+def archive_root():
+    global _archive_root
+
+    if _archive_root is None:
+        _archive_root = Path(
+            tempfile.mkdtemp(prefix='fontconv-')
+        )
+
+        atexit.register(shutil.rmtree, _archive_root, True)
+
+    return _archive_root
+
+
+def is_archive(path):
+    return path.suffix.lower() in ARCHIVE_EXTS
+
+
+def extract(path):
+    target = Path(
+        tempfile.mkdtemp(
+            dir=archive_root(),
+            prefix=f'{path.stem}-'
+        )
+    )
+
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as archive:
+            archive.extractall(target)
+
+    elif tarfile.is_tarfile(path):
+        with tarfile.open(path) as archive:
+            try:
+                archive.extractall(target, filter='data')
+            except TypeError:
+                archive.extractall(target)
+
+    else:
+        raise RuntimeError(f'Unsupported archive: {path}')
+
+    return target
 
 
 def ensure(eot=False):
@@ -63,11 +116,40 @@ def ensure(eot=False):
     return TTFont, TTCollection
 
 
-def find_fonts(path, recursive):
+def origin(path):
+    best = None
+
+    for root, archive in _origins.items():
+        try:
+            rel = path.relative_to(root)
+        except ValueError:
+            continue
+
+        if best is None or len(root.parts) > len(best[0].parts):
+            best = (root, archive, rel)
+
+    if best is None:
+        return path
+
+    _, archive, rel = best
+
+    return archive / rel
+
+
+def find_fonts(path, recursive, depth=0):
     path = Path(path).expanduser().resolve()
 
     if path.is_file():
-        return [path] if path.suffix.lower() in EXTS else []
+        if path.suffix.lower() in EXTS:
+            return [path]
+
+        if is_archive(path) and depth < 5:
+            root = extract(path)
+            _origins[root] = path
+
+            return find_fonts(root, True, depth + 1)
+
+        return []
 
     if not path.is_dir():
         raise FileNotFoundError(path)
@@ -78,14 +160,30 @@ def find_fonts(path, recursive):
         else path.glob('*')
     )
 
-    return sorted(
-        (
-            x for x in iterator
-            if x.is_file()
-            and x.suffix.lower() in EXTS
-        ),
-        key=lambda p: str(p).lower()
-    )
+    found = []
+
+    for entry in iterator:
+        if not entry.is_file():
+            continue
+
+        if entry.suffix.lower() in EXTS:
+            found.append(entry)
+
+        elif recursive and is_archive(entry) and depth < 5:
+            try:
+                root = extract(entry)
+                _origins[root] = entry
+
+                found.extend(
+                    find_fonts(root, True, depth + 1)
+                )
+            except Exception as e:
+                print(
+                    f'Skipping archive {entry}: {e}',
+                    file=sys.stderr
+                )
+
+    return sorted(found, key=lambda p: str(p).lower())
 
 
 def load(path, index=0):
@@ -169,9 +267,12 @@ def forge(source, target):
 
 def safe_name(name):
     cleaned = ''.join(
-        c if c.isalnum() or c in ' ._-' else '_'
+        c if c.isalnum() or c in '._-' else '_'
         for c in name
-    ).strip(' ._')
+    ).strip('._')
+
+    while '__' in cleaned:
+        cleaned = cleaned.replace('__', '_')
 
     return cleaned or 'font'
 
@@ -181,6 +282,7 @@ def convert(path, out_dir, woff2=True):
 
     made = []
     total = count(path)
+    suffix = path.suffix.lower()
 
     for index in range(total):
         font = load(path, index)
@@ -190,7 +292,20 @@ def convert(path, out_dir, woff2=True):
 
         cff = 'CFF ' in font
 
-        if cff and total == 1 and path.suffix.lower() not in {'.ttc', '.otc'}:
+        wants_ttf = suffix != '.ttf'
+        wants_woff2 = woff2 and suffix != '.woff2'
+
+        if not wants_ttf and not wants_woff2:
+            font.close()
+            made.append(path)
+            continue
+
+        if (
+            wants_ttf
+            and cff
+            and total == 1
+            and suffix not in {'.ttc', '.otc'}
+        ):
             font.close()
 
             target = out_dir / f'{stem}.ttf'
@@ -200,13 +315,14 @@ def convert(path, out_dir, woff2=True):
             continue
 
         try:
-            target = out_dir / f'{stem}.ttf'
+            if wants_ttf:
+                target = out_dir / f'{stem}.ttf'
 
-            font.flavor = None
-            font.save(str(target))
-            made.append(target)
+                font.flavor = None
+                font.save(str(target))
+                made.append(target)
 
-            if woff2:
+            if wants_woff2:
                 compressed = out_dir / f'{stem}.woff2'
 
                 font.flavor = 'woff2'
@@ -266,6 +382,7 @@ def gallery(fonts, out_dir, text='The quick brown fox jumps over the lazy dog.')
         samples.append(
             '<section>'
             f'<h2>{html.escape(path.name)}</h2>'
+            f'<p class="path">{html.escape(str(origin(path)))}</p>'
             f'<p style="font-family: \'{family}\'">{html.escape(text)}</p>'
             f'<p class="small" style="font-family: \'{family}\'">'
             '0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz'
@@ -284,6 +401,8 @@ def gallery(fonts, out_dir, text='The quick brown fox jumps over the lazy dog.')
         + '\nbody { font-family: sans-serif; margin: 2rem; }'
         'section { margin-bottom: 3rem; }'
         'h2 { font-size: 1rem; }'
+        'p.path { font-size: .8rem; color: #666; margin: 0;'
+        ' font-family: monospace; word-break: break-all; }'
         'p { font-size: 2rem; margin: .5rem 0; }'
         'p.small { font-size: 1.2rem; }'
         '</style>'
@@ -306,6 +425,21 @@ def view(fonts, out_dir):
     return page
 
 
+def pause():
+    if sys.stdin.isatty():
+        try:
+            input('Press Enter to exit...')
+        except EOFError:
+            pass
+
+
+def finish(code, interactive):
+    if interactive:
+        pause()
+
+    return code
+
+
 def pick(kind):
     try:
         from tkinter import Tk, filedialog
@@ -321,9 +455,16 @@ def pick(kind):
     try:
         if kind == 'file':
             selected = filedialog.askopenfilenames(
-                title='Select font files',
+                title='Select font or archive files',
                 filetypes=[
                     ('Fonts', ' '.join(f'*{e}' for e in sorted(EXTS))),
+                    (
+                        'Archives',
+                        ' '.join(
+                            f'*{e}'
+                            for e in sorted(ARCHIVE_EXTS)
+                        )
+                    ),
                     ('All files', '*.*')
                 ]
             )
@@ -387,11 +528,11 @@ def main(argv=None):
             paths = pick('file' if args.file else 'dir')
         except RuntimeError as e:
             print(e, file=sys.stderr)
-            return 1
+            return finish(1, interactive)
 
         if not paths:
             print('Nothing selected.')
-            return 1
+            return finish(1, interactive)
     else:
         paths = [Path(p) for p in args.paths]
 
@@ -405,7 +546,7 @@ def main(argv=None):
 
     if not fonts:
         print('No fonts found.')
-        return 1
+        return finish(1, interactive)
 
     out_dir = Path(args.output).expanduser().resolve()
     woff2 = not args.no_woff2
@@ -440,11 +581,11 @@ def main(argv=None):
             view(fonts, out_dir)
         except RuntimeError as e:
             print(e, file=sys.stderr)
-            return 1
+            return finish(1, interactive)
     else:
         print('Nothing to do.')
 
-    return 0
+    return finish(0, interactive)
 
 
 if __name__ == '__main__':
