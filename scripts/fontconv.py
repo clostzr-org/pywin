@@ -287,6 +287,75 @@ def source_label(path):
     return path.name or 'font'
 
 
+def make_monospace(font):
+    if 'glyf' not in font or 'hmtx' not in font:
+        return False
+
+    cmap = font.getBestCmap() or {}
+    hmtx = font['hmtx']
+    glyf = font['glyf']
+
+    widths = []
+
+    for code in range(0x21, 0x7F):
+        name = cmap.get(code)
+
+        if name and name in hmtx.metrics:
+            widths.append(hmtx.metrics[name][0])
+
+    if not widths:
+        widths = [
+            advance for advance, _ in hmtx.metrics.values()
+        ]
+
+    target = max(widths)
+
+    for name in font.getGlyphOrder():
+        if name not in hmtx.metrics:
+            continue
+
+        glyph = glyf[name]
+
+        if glyph.numberOfContours == 0:
+            hmtx.metrics[name] = (target, hmtx.metrics[name][1])
+            continue
+
+        glyph.recalcBounds(glyf)
+
+        dx = (target - (glyph.xMax - glyph.xMin)) // 2 - glyph.xMin
+
+        if dx:
+            if glyph.isComposite():
+                for component in glyph.components:
+                    component.x += dx
+            else:
+                glyph.coordinates.translate((dx, 0))
+
+        glyph.recalcBounds(glyf)
+        hmtx.metrics[name] = (target, glyph.xMin)
+
+    if 'post' in font:
+        font['post'].isFixedPitch = 1
+
+    return True
+
+
+def monospace_file(path):
+    TTFont, _ = ensure()
+
+    font = TTFont(str(path))
+
+    try:
+        if not make_monospace(font):
+            return False
+
+        font.save(str(path))
+    finally:
+        font.close()
+
+    return True
+
+
 def relocate(path, target_dir, suffix, stem):
     target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -309,7 +378,7 @@ def relocate(path, target_dir, suffix, stem):
     return target
 
 
-def convert(path, out_dir, woff2=True):
+def convert(path, out_dir, woff2=True, monospaced=False):
     out_dir.mkdir(parents=True, exist_ok=True)
 
     ttf_dir = out_dir / 'ttf'
@@ -352,13 +421,30 @@ def convert(path, out_dir, woff2=True):
 
             continue
 
-        wants_ttf = suffix != '.ttf'
-        wants_woff2 = woff2 and suffix != '.woff2'
+        wants_ttf = suffix != '.ttf' or monospaced
+        wants_woff2 = woff2 and (suffix != '.woff2' or monospaced)
+
+        if monospaced and (wants_ttf or wants_woff2):
+            if not make_monospace(font):
+                print(
+                    '  monospace: TrueType outlines required, '
+                    'converted as-is',
+                    file=sys.stderr
+                )
+
+        written_same = (
+            (suffix == '.ttf' and wants_ttf)
+            or (suffix == '.woff2' and wants_woff2)
+        )
 
         if not wants_ttf and not wants_woff2:
             font.close()
 
-            if suffix in {'.ttf', '.woff2'} and path.stem != stem:
+            if (
+                suffix in {'.ttf', '.woff2'}
+                and path.stem != stem
+                and not written_same
+            ):
                 target_dir = ttf_dir if suffix == '.ttf' else woff2_dir
 
                 target = relocate(path, target_dir, suffix, stem)
@@ -381,6 +467,14 @@ def convert(path, out_dir, woff2=True):
             target = ttf_dir / f'{stem}.ttf'
 
             forge(path, target)
+
+            if monospaced and not monospace_file(target):
+                print(
+                    '  monospace: TrueType outlines required, '
+                    'converted as-is',
+                    file=sys.stderr
+                )
+
             made.append(target)
             _sources[target] = path
             continue
@@ -405,7 +499,11 @@ def convert(path, out_dir, woff2=True):
         finally:
             font.close()
 
-        if suffix in {'.ttf', '.woff2'} and path.stem != stem:
+        if (
+            suffix in {'.ttf', '.woff2'}
+            and path.stem != stem
+            and not written_same
+        ):
             target_dir = ttf_dir if suffix == '.ttf' else woff2_dir
 
             target = relocate(path, target_dir, suffix, stem)
@@ -416,14 +514,16 @@ def convert(path, out_dir, woff2=True):
     return made
 
 
-def convert_all(fonts, out_dir, woff2=True):
+def convert_all(fonts, out_dir, woff2=True, monospaced=False):
     made = []
 
     for path in fonts:
         print(f'Converting {path}')
 
         try:
-            made.extend(convert(path, out_dir, woff2))
+            made.extend(
+                convert(path, out_dir, woff2, monospaced)
+            )
         except Exception as e:
             print(f'  failed: {e}', file=sys.stderr)
 
@@ -789,6 +889,11 @@ def main(argv=None):
         action='store_true',
         help='only write TTF files'
     )
+    parser.add_argument(
+        '--monospace',
+        action='store_true',
+        help='force a uniform advance width (TrueType outlines)'
+    )
 
     args = parser.parse_args(argv)
 
@@ -831,7 +936,7 @@ def main(argv=None):
     ask = interactive or sys.stdin.isatty()
 
     if not ask:
-        made = convert_all(fonts, out_dir, woff2)
+        made = convert_all(fonts, out_dir, woff2, args.monospace)
 
         if made:
             view(made, out_dir)
@@ -851,7 +956,7 @@ def main(argv=None):
     answer = answer.strip().lower()
 
     if answer.startswith('c'):
-        made = convert_all(fonts, out_dir, woff2)
+        made = convert_all(fonts, out_dir, woff2, args.monospace)
 
         if made:
             view(made, out_dir)
